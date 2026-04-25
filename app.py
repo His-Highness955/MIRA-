@@ -1,12 +1,69 @@
 import streamlit as st
 import datetime
+import sqlite3
+
+# =====================================================================
+# DATABASE SETUP (Added for Persistence)
+# =====================================================================
+def init_db():
+    conn = sqlite3.connect('medical_system.db')
+    c = conn.cursor()
+    # Create Users Table
+    c.execute('''CREATE TABLE IF NOT EXISTS users 
+                 (uid TEXT PRIMARY KEY, pwd TEXT, role TEXT, name TEXT, age TEXT, condition TEXT)''')
+    # Create Medication Table
+    c.execute('''CREATE TABLE IF NOT EXISTS meds 
+                 (p_id TEXT, drug TEXT, dose TEXT, sched TEXT)''')
+    # Create Health Records Table
+    c.execute('''CREATE TABLE IF NOT EXISTS records 
+                 (uid TEXT, bp TEXT, sugar TEXT, temp TEXT, weight TEXT, date TEXT)''')
+    # Create Consultation Table
+    c.execute('''CREATE TABLE IF NOT EXISTS chats 
+                 (uid TEXT, role TEXT, name TEXT, text TEXT)''')
+    
+    # Add default users if table is empty
+    c.execute("SELECT COUNT(*) FROM users")
+    if c.fetchone()[0] == 0:
+        c.execute("INSERT INTO users VALUES ('D001', '123', 'Doctor', 'Dr. Smith', '45', 'N/A')")
+        c.execute("INSERT INTO users VALUES ('P001', '123', 'Patient', 'John Doe', '30', 'Diabetes')")
+    
+    conn.commit()
+    conn.close()
+
+# Helper function to load data into session state
+def load_data_from_db():
+    conn = sqlite3.connect('medical_system.db')
+    c = conn.cursor()
+    
+    # Load Users
+    c.execute("SELECT * FROM users")
+    st.session_state.users_table = {row[0]: {"pwd": row[1], "role": row[2], "name": row[3], "age": row[4], "condition": row[5]} for row in c.fetchall()}
+    
+    # Load Meds
+    c.execute("SELECT * FROM meds")
+    st.session_state.medication_table = [{"p_id": row[0], "drug": row[1], "dose": row[2], "sched": row[3]} for row in c.fetchall()]
+    
+    # Load Records
+    c.execute("SELECT * FROM records")
+    st.session_state.health_records_table = [{"uid": row[0], "bp": row[1], "sugar": row[2], "temp": row[3], "weight": row[4], "date": row[5]} for row in c.fetchall()]
+    
+    # Load Chats
+    c.execute("SELECT * FROM chats")
+    st.session_state.consultation_table = [{"uid": row[0], "role": row[1], "name": row[2], "text": row[3]} for row in c.fetchall()]
+    
+    conn.close()
+
+# Initialize DB and Load Data
+init_db()
+if 'users_table' not in st.session_state:
+    load_data_from_db()
 
 # =====================================================================
 # 3.3 SYSTEM ARCHITECTURE
 # Client-Server Architecture:
 # - Client Side (Frontend): Streamlit web application interface
 # - Server Side (Backend): Handled by Streamlit's Python processing
-# - Database: Session State used to simulate data storage
+# - Database: SQLite (medical_system.db)
 # =====================================================================
 
 st.set_page_config(
@@ -15,23 +72,6 @@ st.set_page_config(
     layout="centered",
     initial_sidebar_state="collapsed"
 )
-
-
-if 'users_table' not in st.session_state:
-    # Users Table (User ID, Name, Password, Role) + additional profile data
-    st.session_state.users_table = {
-        "D001": {"pwd": "123", "role": "Doctor", "name": "Dr. Smith", "age": "45", "condition": "N/A"},
-        "P001": {"pwd": "123", "role": "Patient", "name": "John Doe", "age": "30", "condition": "Diabetes"}
-    }
-if 'medication_table' not in st.session_state:
-    # Medication Table (Drug name, dosage, schedule)
-    st.session_state.medication_table = []
-if 'health_records_table' not in st.session_state:
-    # Health Records Table (Vitals, readings, date)
-    st.session_state.health_records_table = []
-if 'consultation_table' not in st.session_state:
-    # Consultation Table (Messages, prescriptions)
-    st.session_state.consultation_table = []
 
 # --- APP ROUTING STATE ---
 if 'current_user' not in st.session_state: st.session_state.current_user = None
@@ -80,7 +120,6 @@ def login_screen():
 def register_screen():
     st.title("Account Registration")
     with st.container(border=True):
-        # 3.5.1 Input Design: Patient details (name, age, condition)
         new_id = st.text_input("Create User ID (e.g. P002 or D001)")
         name_in = st.text_input("Full Name")
         age_in = st.text_input("Age")
@@ -92,10 +131,19 @@ def register_screen():
         with col1:
             if st.button("Register", type="primary", use_container_width=True):
                 if new_id and name_in and pwd_in:
+                    # Save to Session State
                     st.session_state.users_table[new_id] = {
                         "pwd": pwd_in, "role": role_in, "name": name_in, 
                         "age": age_in, "condition": cond_in
                     }
+                    # Save to Database
+                    conn = sqlite3.connect('medical_system.db')
+                    c = conn.cursor()
+                    c.execute("INSERT OR REPLACE INTO users VALUES (?, ?, ?, ?, ?, ?)", 
+                              (new_id, pwd_in, role_in, name_in, age_in, cond_in))
+                    conn.commit()
+                    conn.close()
+                    
                     st.success("Account created successfully!")
                     navigate_to('login')
                 else:
@@ -105,11 +153,9 @@ def register_screen():
                 navigate_to('login')
 
 # =====================================================================
-# DASHBOARDS & LEVEL 1 DFD INTEGRATION
+# DASHBOARDS
 # =====================================================================
 def patient_dashboard():
-    # 3.5.2 Output Design: Alerts and notifications
-    # Level 1 DFD: Notification System
     my_meds = [m for m in st.session_state.medication_table if m["p_id"] == st.session_state.current_user]
     if my_meds:
         st.warning("🔔 **Health Alert:** You have pending medication to take today.")
@@ -120,13 +166,10 @@ def patient_dashboard():
     
     col1, col2, col3 = st.columns(3)
     with col1:
-        # Level 1 DFD: Health Monitoring Module
         if st.button("🩺\n\nLog Vitals", use_container_width=True): navigate_to('vitals_screen')
     with col2:
-        # Level 1 DFD: Medication Management
         if st.button("💊\n\nMedications", use_container_width=True): navigate_to('reminder_screen')
     with col3:
-        # Level 1 DFD: Consultation Module
         if st.button("💬\n\nConsultation", use_container_width=True): navigate_to('chat_screen')
     
     st.markdown("---")
@@ -139,10 +182,8 @@ def doctor_dashboard():
     
     col1, col2, col3 = st.columns(3)
     with col1:
-        # 3.5.1 Input Design: Doctor prescriptions
         if st.button("✍️\n\nPrescribe", use_container_width=True): navigate_to('rx_screen')
     with col2:
-        # 3.5.2 Output Design: Health reports
         if st.button("📊\n\nPatient Vitals", use_container_width=True): navigate_to('doc_vitals_screen')
     with col3:
         if st.button("💬\n\nConsultations", use_container_width=True): navigate_to('chat_screen')
@@ -151,12 +192,11 @@ def doctor_dashboard():
     if st.button("Log Out", type="secondary"): logout()
 
 # =====================================================================
-# LEVEL 1 DFD: Health Monitoring Module
+# Health Monitoring
 # =====================================================================
 def vitals_screen():
     st.title("Log Daily Vitals")
     with st.container(border=True):
-        # 3.5.1 Input Design: Health readings (blood pressure, sugar level)
         bp = st.text_input("Blood Pressure (e.g. 120/80)")
         sugar = st.text_input("Blood Sugar (mg/dL)")
         temp = st.text_input("Temperature (°C)")
@@ -165,18 +205,26 @@ def vitals_screen():
         col1, col2 = st.columns(2)
         with col1:
             if st.button("Submit Record", type="primary", use_container_width=True):
+                date_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+                # Save to State
                 st.session_state.health_records_table.append({
                     "uid": st.session_state.current_user, "bp": bp, "sugar": sugar,
-                    "temp": temp, "weight": weight,
-                    "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+                    "temp": temp, "weight": weight, "date": date_str
                 })
+                # Save to DB
+                conn = sqlite3.connect('medical_system.db')
+                c = conn.cursor()
+                c.execute("INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)", 
+                          (st.session_state.current_user, bp, sugar, temp, weight, date_str))
+                conn.commit()
+                conn.close()
+                
                 st.success("Vitals saved successfully!")
                 navigate_to('patient_dash')
         with col2:
             if st.button("Back", use_container_width=True): navigate_to('patient_dash')
 
 def doctor_vitals_screen():
-    # 3.5.2 Output Design: Health reports
     st.title("Patient Health Reports")
     if not st.session_state.health_records_table:
         st.info("No health records submitted yet.")
@@ -195,7 +243,6 @@ def doctor_vitals_screen():
 def prescription_screen():
     st.title("Issue Prescription")
     with st.container(border=True):
-        # 3.5.1 Input Design: Doctor prescriptions & Medication schedule
         p_id = st.text_input("Patient ID (e.g. P001)")
         drug = st.text_input("Drug Name")
         dose = st.text_input("Dosage Instructions")
@@ -205,9 +252,17 @@ def prescription_screen():
         with col1:
             if st.button("Send Prescription", type="primary", use_container_width=True):
                 if p_id and drug:
+                    # Save to State
                     st.session_state.medication_table.append({
                         "p_id": p_id, "drug": drug, "dose": dose, "sched": sched
                     })
+                    # Save to DB
+                    conn = sqlite3.connect('medical_system.db')
+                    c = conn.cursor()
+                    c.execute("INSERT INTO meds VALUES (?, ?, ?, ?)", (p_id, drug, dose, sched))
+                    conn.commit()
+                    conn.close()
+                    
                     st.success(f"Prescription sent to {p_id}!")
                     navigate_to('doctor_dash')
                 else:
@@ -216,10 +271,8 @@ def prescription_screen():
             if st.button("Cancel", use_container_width=True): navigate_to('doctor_dash')
 
 def reminder_screen():
-    # 3.5.2 Output Design: Medication reminders
     st.title("My Medications")
     my_meds = [m for m in st.session_state.medication_table if m["p_id"] == st.session_state.current_user]
-    
     if not my_meds:
         st.info("You have no active prescriptions.")
     else:
@@ -236,7 +289,6 @@ def reminder_screen():
 # =====================================================================
 def chat_screen():
     st.title("💬 Telemedicine Consultation")
-    
     with st.container(height=400, border=True):
         if not st.session_state.consultation_table:
             st.info("Start a consultation below.")
@@ -248,18 +300,23 @@ def chat_screen():
     prompt = st.chat_input("Type a message...")
     if prompt:
         sender_name = st.session_state.users_table[st.session_state.current_user]['name']
+        # Save to State
         st.session_state.consultation_table.append({
-            "uid": st.session_state.current_user,
-            "role": st.session_state.user_role,
-            "name": sender_name,
-            "text": prompt
+            "uid": st.session_state.current_user, "role": st.session_state.user_role,
+            "name": sender_name, "text": prompt
         })
+        # Save to DB
+        conn = sqlite3.connect('medical_system.db')
+        c = conn.cursor()
+        c.execute("INSERT INTO chats VALUES (?, ?, ?, ?)", 
+                  (st.session_state.current_user, st.session_state.user_role, sender_name, prompt))
+        conn.commit()
+        conn.close()
         st.rerun()
 
     st.markdown("---")
     dash_target = 'doctor_dash' if st.session_state.user_role == "Doctor" else 'patient_dash'
     if st.button("Exit Chat", type="primary"): navigate_to(dash_target)
-
 
 # --- PAGE ROUTING LOGIC ---
 if st.session_state.page == 'login': login_screen()
